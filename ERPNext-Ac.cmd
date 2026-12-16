@@ -14,6 +14,13 @@ if errorlevel 1 goto timeout
 
 echo ERPNext hazir. Tarayici aciliyor...
 start "" "http://localhost:8080"
+echo.
+echo ERPNext kullanilirken bu pencereyi KAPATMAYIN, kucultebilirsiniz.
+echo Bilgisayar uykuya girerse veya kapanirsa ERPNext'e erisim kesilebilir.
+wsl.exe -d Ubuntu -- bash -c "while true; do sleep 3600; done"
+echo.
+echo Ubuntu baglantisi kapandi. ERPNext'e erisilemiyorsa bu dosyayi tekrar acin.
+pause
 exit /b 0
 
 :start_error
