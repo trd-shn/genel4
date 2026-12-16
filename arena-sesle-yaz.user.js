@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Arena - Turkce Sesle Yaz
 // @namespace    https://github.com/trd-shn/genel4
-// @version      1.1.0
-// @description  Secilen mesaj kutusuna surekli Turkce dikte eder; mesaji otomatik gondermez.
+// @version      1.2.0
+// @description  Turkce dikte ve secili metni ayarlanabilir sesle okuma. Mesaji otomatik gondermez.
 // @match        https://arena.ai/*
 // @match        https://*.arena.ai/*
 // @match        https://lmarena.ai/*
@@ -31,20 +31,56 @@
     <style>
       :host { font-family: Arial, sans-serif; }
       .panel { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-      button { border: 0; border-radius: 22px; background: #2563eb; color: white;
-        padding: 11px 16px; font: 600 14px Arial, sans-serif; cursor: pointer;
+      .controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 330px; }
+      button { border: 0; border-radius: 18px; background: #2563eb; color: white;
+        padding: 9px 12px; font: 600 13px Arial, sans-serif; cursor: pointer;
         box-shadow: 0 3px 12px #0004; }
-      button:focus-visible { outline: 3px solid #fbbf24; outline-offset: 2px; }
-      .status { max-width: 260px; border-radius: 8px; background: #111827;
+      button:disabled { opacity: .6; cursor: not-allowed; }
+      button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
+        outline: 3px solid #fbbf24; outline-offset: 2px; }
+      .status, .reader-status { max-width: 300px; border-radius: 8px; background: #111827;
         color: white; padding: 8px 10px; font-size: 13px; line-height: 1.35; }
-      .status:empty { display: none; }
+      .status:empty, .reader-status:empty { display: none; }
+      .settings { box-sizing: border-box; width: min(330px, calc(100vw - 32px));
+        max-height: min(520px, calc(100vh - 220px)); overflow: auto;
+        background: #111827; color: #f8fafc; border-radius: 12px; padding: 12px;
+        box-shadow: 0 3px 12px #0005; font-size: 13px; line-height: 1.35; }
+      .settings[hidden] { display: none; }
+      .settings label { display: block; margin: 8px 0; }
+      .settings select, .settings textarea { box-sizing: border-box; width: 100%; margin-top: 4px;
+        color: #111827; background: #fff; border: 1px solid #94a3b8; border-radius: 5px; padding: 6px; }
+      .settings input[type=range] { width: 100%; }
+      .settings small { display: block; color: #cbd5e1; margin-top: 5px; }
+      .settings details { margin: 9px 0; }
+      .settings textarea { resize: vertical; min-height: 115px; font: 12px monospace; }
     </style>
     <div class="panel">
+      <section class="settings" hidden aria-label="Sesli okuma ayarları">
+        <strong>Sesli okuma ayarları</strong>
+        <label>Ses <select class="reader-voice" aria-label="Okuma sesi"></select></label>
+        <small>Sesler cihazınıza bağlıdır. Erkek/kadın bilgisi her seste bulunmayabilir; önizleme ile seçin.</small>
+        <label>Hız: <output class="rate-value"></output><input class="reader-rate" type="range" min="0.6" max="1.6" step="0.05"></label>
+        <label>Perde: <output class="pitch-value"></output><input class="reader-pitch" type="range" min="0.5" max="2" step="0.05"></label>
+        <label>Ses düzeyi: <output class="volume-value"></output><input class="reader-volume" type="range" min="0" max="1" step="0.05"></label>
+        <label><input class="reader-expand" type="checkbox"> Kısaltmaları açık oku</label>
+        <details><summary>Kısaltma listesini düzenle</summary>
+          <small>Her satıra KISALTMA=okunuş yazın. Değişiklikler yalnızca okumayı etkiler.</small>
+          <textarea class="reader-dictionary" spellcheck="false" aria-label="Kısaltma listesi"></textarea>
+          <button type="button" class="reader-reset">Listeyi varsayılana döndür</button>
+        </details>
+        <button type="button" class="reader-preview">▶ Sesi dene</button>
+      </section>
       <div class="status" role="status" aria-live="polite"></div>
-      <button type="button" aria-label="Türkçe sesle yaz">🎙️ Sesle yaz</button>
+      <div class="reader-status" role="status" aria-live="polite"></div>
+      <div class="controls">
+        <button type="button" class="dictate" aria-label="Türkçe sesle yaz">🎙️ Sesle yaz</button>
+        <button type="button" class="reader-read">🔊 Seçileni oku</button>
+        <button type="button" class="reader-stop">⏹ Okumayı durdur</button>
+        <button type="button" class="reader-settings-toggle" aria-expanded="false">⚙️ Ses ayarları</button>
+      </div>
     </div>`;
 
-  const button = root.querySelector('button');
+  const button = root.querySelector('.dictate');
   const status = root.querySelector('.status');
   let target = null;
   let savedRange = null;
@@ -272,6 +308,286 @@
     }
   }
 
+  // Speech synthesis is deliberately independent of dictation and never sends a chat message.
+  const synth = window.speechSynthesis;
+  const Utterance = window.SpeechSynthesisUtterance;
+  const readerStatus = root.querySelector('.reader-status');
+  const readerPanel = root.querySelector('.settings');
+  const readerToggle = root.querySelector('.reader-settings-toggle');
+  const readerVoice = root.querySelector('.reader-voice');
+  const readerRate = root.querySelector('.reader-rate');
+  const readerPitch = root.querySelector('.reader-pitch');
+  const readerVolume = root.querySelector('.reader-volume');
+  const readerExpand = root.querySelector('.reader-expand');
+  const readerDictionary = root.querySelector('.reader-dictionary');
+  const readerRead = root.querySelector('.reader-read');
+  const readerStop = root.querySelector('.reader-stop');
+  const readerPreview = root.querySelector('.reader-preview');
+  const storageKey = 'arena-sesli-okuma-ayar-v1';
+  const defaultDictionary = [
+    'TBMM=Türkiye Büyük Millet Meclisi',
+    'TCMB=Türkiye Cumhuriyet Merkez Bankası',
+    'KDV=katma değer vergisi',
+    'TL=Türk lirası',
+    'T.C.=Türkiye Cumhuriyeti',
+    'Prof.=profesör',
+    'Doç.=doçent',
+    'Dr.=doktor',
+    'Ltd.=limited',
+    'Şti.=şirketi',
+    'vb.=ve benzeri',
+    'vs.=vesaire'
+  ].join('\n');
+  const defaults = { voiceURI: null, rate: 1, pitch: 1, volume: 1, expand: true, dictionary: defaultDictionary };
+  let readerSettings = { ...defaults };
+  try {
+    const stored = JSON.parse(localStorage.getItem(storageKey) || 'null');
+    if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+      readerSettings = { ...defaults, ...stored };
+    }
+  } catch (_) { /* Settings remain available for this page even if storage is blocked. */ }
+
+  function clampNumber(value, fallback, min, max) {
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
+  }
+  readerSettings.rate = clampNumber(readerSettings.rate, 1, 0.6, 1.6);
+  readerSettings.pitch = clampNumber(readerSettings.pitch, 1, 0.5, 2);
+  readerSettings.volume = clampNumber(readerSettings.volume, 1, 0, 1);
+  readerSettings.expand = readerSettings.expand !== false;
+  if (typeof readerSettings.dictionary !== 'string') readerSettings.dictionary = defaultDictionary;
+  readerSettings.dictionary = readerSettings.dictionary.slice(0, 10000);
+  if (typeof readerSettings.voiceURI !== 'string') readerSettings.voiceURI = null;
+
+  readerRate.value = readerSettings.rate;
+  readerPitch.value = readerSettings.pitch;
+  readerVolume.value = readerSettings.volume;
+  readerExpand.checked = readerSettings.expand;
+  readerDictionary.value = readerSettings.dictionary;
+
+  function saveReaderSettings() {
+    try { localStorage.setItem(storageKey, JSON.stringify(readerSettings)); }
+    catch (_) { readerStatus.textContent = 'Ses ayarları bu oturumda kullanılacak; kalıcı olarak kaydedilemedi.'; }
+  }
+
+  function updateReaderValues() {
+    root.querySelector('.rate-value').textContent = `${Number(readerRate.value).toFixed(2)}x`;
+    root.querySelector('.pitch-value').textContent = Number(readerPitch.value).toFixed(2);
+    root.querySelector('.volume-value').textContent = `${Math.round(Number(readerVolume.value) * 100)}%`;
+  }
+  updateReaderValues();
+  for (const [input, key] of [[readerRate, 'rate'], [readerPitch, 'pitch'], [readerVolume, 'volume']]) {
+    input.addEventListener('input', () => {
+      readerSettings[key] = Number(input.value);
+      updateReaderValues();
+      saveReaderSettings();
+    });
+  }
+  readerExpand.addEventListener('change', () => {
+    readerSettings.expand = readerExpand.checked;
+    saveReaderSettings();
+  });
+  readerDictionary.addEventListener('input', () => {
+    readerSettings.dictionary = readerDictionary.value.slice(0, 10000);
+    saveReaderSettings();
+  });
+  root.querySelector('.reader-reset').addEventListener('click', () => {
+    readerDictionary.value = defaultDictionary;
+    readerSettings.dictionary = defaultDictionary;
+    saveReaderSettings();
+    readerStatus.textContent = 'Kısaltma listesi varsayılana döndürüldü.';
+  });
+  readerVoice.addEventListener('change', () => {
+    readerSettings.voiceURI = readerVoice.value;
+    saveReaderSettings();
+  });
+
+  let voices = [];
+  function refreshVoices() {
+    try { voices = synth && typeof synth.getVoices === 'function' ? synth.getVoices() : []; }
+    catch (_) { voices = []; }
+    voices = [...voices].sort((a, b) => {
+      const aTr = /^tr(?:-|$)/i.test(a.lang || '') ? 0 : 1;
+      const bTr = /^tr(?:-|$)/i.test(b.lang || '') ? 0 : 1;
+      return aTr - bTr || (a.name || '').localeCompare(b.name || '', 'tr');
+    });
+    readerVoice.replaceChildren();
+    const fallback = document.createElement('option');
+    fallback.value = '';
+    fallback.textContent = 'Tarayıcı varsayılanı';
+    readerVoice.appendChild(fallback);
+    for (const voice of voices) {
+      const option = document.createElement('option');
+      option.value = voice.voiceURI;
+      option.textContent = `${voice.name} (${voice.lang || 'dil belirtilmemiş'})`;
+      readerVoice.appendChild(option);
+    }
+    const requested = readerSettings.voiceURI;
+    const chosen = requested === null ? (voices.find(voice => /^tr(?:-|$)/i.test(voice.lang || ''))?.voiceURI || '') : requested;
+    readerVoice.value = voices.some(voice => voice.voiceURI === chosen) ? chosen : '';
+  }
+  refreshVoices();
+  if (synth && typeof synth.addEventListener === 'function') {
+    synth.addEventListener('voiceschanged', refreshVoices);
+  }
+  readerToggle.addEventListener('click', () => {
+    readerPanel.hidden = !readerPanel.hidden;
+    readerToggle.setAttribute('aria-expanded', String(!readerPanel.hidden));
+    if (!readerPanel.hidden) refreshVoices();
+  });
+
+  function expandAbbreviations(input) {
+    if (!readerExpand.checked) return input;
+    const rules = readerDictionary.value.split(/\r?\n/u).slice(0, 60).map(line => {
+      const separator = line.indexOf('=');
+      if (separator <= 0) return null;
+      const source = line.slice(0, separator).trim();
+      const replacement = line.slice(separator + 1).trim();
+      return source && source.length <= 64 && replacement && replacement.length <= 256
+        ? { source, replacement } : null;
+    }).filter(Boolean).sort((a, b) => b.source.length - a.source.length);
+    // Avoid changing URL/email contents and only replace complete words.
+    const segments = input.split(/(https?:\/\/[^\s]+|[\w.+-]+@[\w.-]+\.[a-z]{2,})/giu);
+    return segments.map((segment, index) => {
+      if (index % 2) return segment;
+      for (const rule of rules) {
+        const escaped = rule.source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const pattern = new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, 'giu');
+        segment = segment.replace(pattern, () => rule.replacement);
+      }
+      return segment;
+    }).join('');
+  }
+
+  function splitForSpeech(text, limit = 220) {
+    const normalized = text.replace(/\s+/gu, ' ').trim();
+    const chunks = [];
+    let start = 0;
+    while (start < normalized.length) {
+      let end = Math.min(start + limit, normalized.length);
+      if (end < normalized.length) {
+        let sentenceEnd = -1;
+        for (let i = end - 1; i >= start + 80; i--) {
+          if (/[.!?;:]/u.test(normalized[i]) && /\s/u.test(normalized[i + 1] || '')) { sentenceEnd = i + 1; break; }
+        }
+        const space = normalized.lastIndexOf(' ', end);
+        if (sentenceEnd > start) end = sentenceEnd;
+        else if (space > start + 80) end = space;
+        // Never split the two code units of a supplementary Unicode character.
+        if (end < normalized.length && /[\uD800-\uDBFF]/u.test(normalized[end - 1]) && /[\uDC00-\uDFFF]/u.test(normalized[end])) end--;
+      }
+      const chunk = normalized.slice(start, end).trim();
+      if (chunk) chunks.push(chunk);
+      start = end;
+      while (start < normalized.length && /\s/u.test(normalized[start])) start++;
+    }
+    return chunks;
+  }
+
+  let readerSession = 0;
+  let readerActive = false;
+  let activeUtterance = null;
+  function stopReading(message) {
+    readerSession++;
+    if (readerActive && synth) {
+      try { synth.cancel(); } catch (_) { /* No speech service is available. */ }
+    }
+    readerActive = false;
+    activeUtterance = null;
+    if (message) readerStatus.textContent = message;
+  }
+
+  function startReading(input) {
+    if (!synth || !Utterance) {
+      readerStatus.textContent = 'Bu tarayıcı sesli okumayı desteklemiyor.';
+      return;
+    }
+    if (listening || recognition) {
+      readerStatus.textContent = 'Önce sesle yazmayı Durdur düğmesiyle kapatın.';
+      return;
+    }
+    if (!input || !input.trim()) {
+      readerStatus.textContent = 'Önce okumak istediğiniz yazıyı fareyle seçin.';
+      return;
+    }
+    if (input.length > 100000) {
+      readerStatus.textContent = 'Seçim çok uzun. Lütfen metni daha küçük parçalara bölün.';
+      return;
+    }
+    let text;
+    try { text = expandAbbreviations(input); }
+    catch (_) { readerStatus.textContent = 'Kısaltma listesi işlenemedi. Listeyi kontrol edin.'; return; }
+    if (text.length > 120000) {
+      readerStatus.textContent = 'Kısaltmalar açılınca metin çok uzadı. Daha kısa bir bölüm seçin.';
+      return;
+    }
+    const chunks = splitForSpeech(text);
+    if (!chunks.length) { readerStatus.textContent = 'Okunacak metin bulunamadı.'; return; }
+    stopReading();
+    readerActive = true;
+    const session = ++readerSession;
+    const chosen = voices.find(voice => voice.voiceURI === readerVoice.value);
+    const rate = clampNumber(readerRate.value, 1, 0.6, 1.6);
+    const pitch = clampNumber(readerPitch.value, 1, 0.5, 2);
+    const volume = clampNumber(readerVolume.value, 1, 0, 1);
+    let index = 0;
+    function speakNext() {
+      if (!readerActive || session !== readerSession) return;
+      if (index >= chunks.length) {
+        readerActive = false;
+        activeUtterance = null;
+        readerStatus.textContent = 'Okuma tamamlandı.';
+        return;
+      }
+      const currentIndex = index++;
+      const utterance = new Utterance(chunks[currentIndex]);
+      activeUtterance = utterance;
+      utterance.lang = chosen?.lang || 'tr-TR';
+      if (chosen) utterance.voice = chosen;
+      utterance.rate = rate;
+      utterance.pitch = pitch;
+      utterance.volume = volume;
+      utterance.onstart = () => {
+        if (session === readerSession) readerStatus.textContent = `Okunuyor (${currentIndex + 1}/${chunks.length}).`;
+      };
+      utterance.onend = () => {
+        if (readerActive && session === readerSession) speakNext();
+      };
+      utterance.onerror = event => {
+        if (session !== readerSession) return;
+        readerActive = false;
+        activeUtterance = null;
+        readerStatus.textContent = `Sesli okuma başlatılamadı veya kesildi: ${event.error || 'ses hatası'}.`;
+      };
+      try { synth.speak(utterance); }
+      catch (_) {
+        readerActive = false;
+        activeUtterance = null;
+        readerStatus.textContent = 'Sesli okuma başlatılamadı. Başka bir ses deneyin.';
+      }
+    }
+    speakNext();
+  }
+
+  function selectedText() {
+    const active = document.activeElement;
+    if ((active instanceof HTMLTextAreaElement ||
+         (active instanceof HTMLInputElement && ['text', 'search'].includes(active.type))) &&
+        active.selectionStart != null && active.selectionEnd > active.selectionStart) {
+      return active.value.slice(active.selectionStart, active.selectionEnd);
+    }
+    return window.getSelection()?.toString() || '';
+  }
+  let selectedAtPointerDown = '';
+  readerRead.addEventListener('pointerdown', () => { selectedAtPointerDown = selectedText(); });
+  readerRead.addEventListener('click', () => {
+    const text = selectedAtPointerDown || selectedText();
+    selectedAtPointerDown = '';
+    startReading(text);
+  });
+  readerStop.addEventListener('click', () => stopReading('Okuma durduruldu.'));
+  readerPreview.addEventListener('click', () => startReading('Merhaba. Seçtiğiniz sesle metinleriniz böyle okunacak.'));
+
   button.addEventListener('click', () => {
     if (listening) {
       stopListening('Dinleme durduruldu. Yazıyı kontrol edip kendiniz gönderebilirsiniz.');
@@ -285,6 +601,7 @@
       status.textContent = 'Önce mesaj kutusuna tıklayın, ardından Sesle yaz düğmesine basın.';
       return;
     }
+    if (readerActive) stopReading('Sesle yazma açıldığı için okuma durduruldu.');
     rapidEnds = 0;
     listening = true;
     button.textContent = '⏹️ Durdur';

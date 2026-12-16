@@ -2,7 +2,7 @@
   "name": "arena-userscripts",
   "private": true,
   "scripts": {
-    "test": "node tests/arena-sohbet-secimi.test.cjs"
+    "test": "node tests/arena-sohbet-secimi.test.cjs && node tests/arena-sesle-yaz.test.cjs"
   },
   "devDependencies": {
     "jsdom": "31.3.0"
