@@ -2,7 +2,12 @@
 title ERPNext Baslat
 echo ERPNext baslatiliyor. Ilk acilis birkac dakika surebilir.
 echo Ubuntu sifresi istenirse yazip Enter'a basin. Yazarken gorunmez.
+echo Ubuntu penceresi acilacak. ERPNext'i kullanirken o pencereyi kapatmayin.
 echo.
+
+where wsl.exe >nul 2>&1
+if errorlevel 1 goto start_error
+start "ERPNext - Ubuntu - Kapatmayin" wsl.exe -d Ubuntu
 
 wsl.exe -d Ubuntu -- bash -c "cd ~/frappe_docker && sudo docker compose -f pwd.yml up -d"
 if errorlevel 1 goto start_error
