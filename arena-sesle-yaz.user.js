@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Arena - Turkce Sesle Yaz
 // @namespace    https://github.com/trd-shn/genel4
-// @version      1.0.0
-// @description  Secilen mesaj kutusuna Turkce dikte eder; mesaji otomatik gondermez.
+// @version      1.1.0
+// @description  Secilen mesaj kutusuna surekli Turkce dikte eder; mesaji otomatik gondermez.
 // @match        https://arena.ai/*
 // @match        https://*.arena.ai/*
 // @match        https://lmarena.ai/*
@@ -52,6 +52,8 @@
   let savedEnd = null;
   let recognition = null;
   let listening = false;
+  let retryTimer = null;
+  let rapidEnds = 0;
 
   function findEditable(element) {
     if (!(element instanceof Element)) return null;
@@ -105,6 +107,13 @@
     }
   }
 
+  function addSpaceIfNeeded(text, previousText) {
+    if (previousText && !/\s$/u.test(previousText) && !/^[\s.,!?;:…]/u.test(text)) {
+      return ` ${text}`;
+    }
+    return text;
+  }
+
   function insertText(text) {
     if (!target || !target.isConnected || !findEditable(target)) {
       status.textContent = 'Mesaj kutusu bulunamadı. Önce mesaj kutusuna tıklayın.';
@@ -115,6 +124,7 @@
     if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) {
       const start = savedStart == null ? target.value.length : savedStart;
       const end = savedEnd == null ? start : savedEnd;
+      text = addSpaceIfNeeded(text, target.value.slice(0, start));
       const next = target.value.slice(0, start) + text + target.value.slice(end);
       const proto = target instanceof HTMLTextAreaElement
         ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -135,6 +145,10 @@
       range.selectNodeContents(target);
       range.collapse(false);
     }
+    const before = range.cloneRange();
+    before.selectNodeContents(target);
+    before.setEnd(range.startContainer, range.startOffset);
+    text = addSpaceIfNeeded(text, before.toString());
     selection.removeAllRanges();
     selection.addRange(range);
     // execCommand, supported by Chromium editors, emits the editor's input event.
@@ -156,10 +170,111 @@
     'aborted': 'Sesle yazma durduruldu.'
   };
 
+  function setIdle() {
+    button.disabled = false;
+    button.textContent = '🎙️ Sesle yaz';
+    button.setAttribute('aria-label', 'Türkçe sesle yaz');
+  }
+
+  function stopListening(message) {
+    listening = false;
+    clearTimeout(retryTimer);
+    retryTimer = null;
+    status.textContent = message;
+    if (recognition) {
+      button.disabled = true;
+      try {
+        recognition.stop();
+      } catch (_) {
+        recognition = null;
+        setIdle();
+      }
+    } else {
+      setIdle();
+    }
+  }
+
+  function startRecognition() {
+    if (!listening) return;
+    if (!target || !target.isConnected || !findEditable(target)) {
+      stopListening('Mesaj kutusu değişti. Yeniden kutuya tıklayıp başlatın.');
+      return;
+    }
+    const current = new SpeechRecognition();
+    recognition = current;
+    current.lang = 'tr-TR';
+    current.continuous = true;
+    current.interimResults = false;
+    let startedAt = 0;
+    let gotResult = false;
+
+    current.onstart = () => {
+      if (!listening) {
+        try { current.stop(); } catch (_) { /* Already stopped. */ }
+        return;
+      }
+      startedAt = Date.now();
+      status.textContent = 'Dinliyorum... Bitirmek için Durdur’a basın.';
+    };
+    current.onresult = event => {
+      const parts = [];
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        if (event.results[i].isFinal) parts.push(event.results[i][0].transcript.trim());
+      }
+      const text = parts.filter(Boolean).join(' ');
+      if (text) {
+        gotResult = true;
+        rapidEnds = 0;
+        if (insertText(text)) {
+          if (listening) status.textContent = 'Yazı eklendi. Dinlemeye devam ediyorum.';
+        } else {
+          stopListening(status.textContent);
+        }
+      }
+    };
+    current.onerror = event => {
+      if (event.error === 'no-speech' && listening) {
+        status.textContent = 'Duraklatıldı; dinleme yeniden başlayacak.';
+        return;
+      }
+      if (event.error === 'aborted' && !listening) return;
+      // Do not retry permission, hardware, network, or other fatal errors.
+      listening = false;
+      status.textContent = errorMessages[event.error] || `Ses tanıma hatası: ${event.error}`;
+    };
+    current.onend = () => {
+      if (recognition !== current) return;
+      recognition = null;
+      if (!listening) {
+        setIdle();
+        return;
+      }
+      // Guard against a broken service cycling rapidly forever.
+      if (!gotResult && (!startedAt || Date.now() - startedAt < 1000)) rapidEnds++;
+      else rapidEnds = 0;
+      if (rapidEnds >= 5) {
+        stopListening('Ses tanıma tekrar tekrar durdu. Biraz sonra yeniden deneyin.');
+        return;
+      }
+      status.textContent = 'Dinleme yeniden başlatılıyor...';
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        startRecognition();
+      }, 800);
+    };
+    try {
+      current.start();
+    } catch (_) {
+      recognition = null;
+      listening = false;
+      setIdle();
+      status.textContent = 'Ses tanıma başlatılamadı. Sayfayı yenileyip tekrar deneyin.';
+    }
+  }
+
   button.addEventListener('click', () => {
-    if (listening && recognition) {
-      recognition.stop();
-      status.textContent = 'Dinleme bitiriliyor...';
+    if (listening) {
+      stopListening('Dinleme durduruldu. Yazıyı kontrol edip kendiniz gönderebilirsiniz.');
       return;
     }
     if (!SpeechRecognition) {
@@ -170,41 +285,11 @@
       status.textContent = 'Önce mesaj kutusuna tıklayın, ardından Sesle yaz düğmesine basın.';
       return;
     }
-
-    recognition = new SpeechRecognition();
-    recognition.lang = 'tr-TR';
-    recognition.continuous = false;
-    recognition.interimResults = false;
-    recognition.onstart = () => {
-      listening = true;
-      button.textContent = '⏹️ Durdur';
-      status.textContent = 'Dinliyorum... Konuşabilirsiniz.';
-    };
-    recognition.onresult = event => {
-      let text = '';
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        if (event.results[i].isFinal) text += event.results[i][0].transcript;
-      }
-      if (text && insertText(text)) {
-        status.textContent = 'Yazı eklendi. Kontrol ettikten sonra kendiniz gönderin.';
-      }
-    };
-    recognition.onerror = event => {
-      status.textContent = errorMessages[event.error] || `Ses tanıma hatası: ${event.error}`;
-    };
-    recognition.onend = () => {
-      listening = false;
-      button.textContent = '🎙️ Sesle yaz';
-      if (status.textContent === 'Dinliyorum... Konuşabilirsiniz.' ||
-          status.textContent === 'Dinleme bitiriliyor...') {
-        status.textContent = 'Dinleme bitti. Tekrar konuşmak için düğmeye basın.';
-      }
-    };
-    try {
-      recognition.start();
-    } catch (_) {
-      listening = false;
-      status.textContent = 'Ses tanıma başlatılamadı. Sayfayı yenileyip tekrar deneyin.';
-    }
+    rapidEnds = 0;
+    listening = true;
+    button.textContent = '⏹️ Durdur';
+    button.setAttribute('aria-label', 'Sesle yazmayı durdur');
+    status.textContent = 'Dinleme başlatılıyor...';
+    startRecognition();
   });
 })();
