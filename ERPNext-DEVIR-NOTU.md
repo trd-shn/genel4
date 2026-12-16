@@ -6,7 +6,7 @@ Son güncelleme: 15 Aralık 2026. Bu not, başka bir sohbette çalışmaya kald�
 
 - Kullanıcı Türkçe konuşuyor; yanıtlar mümkün olduğunca **kısa, net ve adım adım** olmalı.
 - Bilgisayarda yapacağı işlemleri birer adım göster, ekran görüntüsü veya sonucu bekle. Teknik kavramları sade anlat. Kullanıcı her gün komut yazmak istemiyor; tek tıkla açılan, mümkün olduğunca otomatik ve kolay bir çözüm istiyor. İlk kurulum/izinler, güvenlik, yedeklerin izlenmesi ve gerektiğinde bakımın yine gerekli olabileceğini dürüstçe açıkla.
-- İstemediği sürece çalışma alanını/dosyaları otomatik açma. İstediğinde sesli yanıt verilebilir; sonrasında Windows 10 Türkçe diktesi desteklenmediği için Google Dokümanlar'ın Türkçe sesle yazması alternatif olarak anlatıldı.
+- İstemediği sürece çalışma alanını/dosyaları otomatik açma. İstediğinde sesli yanıt verilebilir; sonrasında Windows 10 Türkçe diktesi desteklenmediği için Google Dokümanlar'ın Türkçe sesle yazması alternatif olarak anlatıldı. Arena sohbeti için ayrı `arena-sesle-yaz.user.js` Tampermonkey betiği hazırlandı: tarayıcının Türkçe konuşma tanımasını kullanır, seçilen mesaj alanına yazı ekler ve otomatik göndermez. Bu betik kullanıcı bilgisayarında / Arena'nın canlı mesaj alanında henüz test edilmedi.
 - Hata veya belirsizlikte kesin konuşma; sorunsuzluk, ücretsiz entegrasyon veya yasal uyumluluk garantisi verme. Daha önce fazla kesin öneriler verildi ve düzeltildi.
 
 ## İhtiyaç ve iş modeli
