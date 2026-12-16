@@ -1,13 +1,17 @@
 // ==UserScript==
 // @name         Arena - Turkce Sesle Yaz
 // @namespace    https://github.com/trd-shn/genel4
-// @version      1.2.0
+// @version      1.3.0
 // @description  Turkce dikte ve secili metni ayarlanabilir sesle okuma. Mesaji otomatik gondermez.
 // @match        https://arena.ai/*
 // @match        https://*.arena.ai/*
 // @match        https://lmarena.ai/*
 // @match        https://*.lmarena.ai/*
-// @grant        none
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_deleteValue
+// @grant        GM_xmlhttpRequest
+// @connect      generativelanguage.googleapis.com
 // @run-at       document-idle
 // @noframes
 // ==/UserScript==
@@ -26,7 +30,7 @@
   });
   (document.body || document.documentElement).appendChild(host);
 
-  const root = host.attachShadow({ mode: 'open' });
+  const root = host.attachShadow({ mode: 'closed' });
   root.innerHTML = `
     <style>
       :host { font-family: Arial, sans-serif; }
@@ -47,7 +51,7 @@
         box-shadow: 0 3px 12px #0005; font-size: 13px; line-height: 1.35; }
       .settings[hidden] { display: none; }
       .settings label { display: block; margin: 8px 0; }
-      .settings select, .settings textarea { box-sizing: border-box; width: 100%; margin-top: 4px;
+      .settings select, .settings textarea, .settings input[type=password] { box-sizing: border-box; width: 100%; margin-top: 4px;
         color: #111827; background: #fff; border: 1px solid #94a3b8; border-radius: 5px; padding: 6px; }
       .settings input[type=range] { width: 100%; }
       .settings small { display: block; color: #cbd5e1; margin-top: 5px; }
@@ -57,8 +61,23 @@
     <div class="panel">
       <section class="settings" hidden aria-label="Sesli okuma ayarları">
         <strong>Sesli okuma ayarları</strong>
-        <label>Ses <select class="reader-voice" aria-label="Okuma sesi"></select></label>
-        <small>Sesler cihazınıza bağlıdır. Erkek/kadın bilgisi her seste bulunmayabilir; önizleme ile seçin.</small>
+        <label>Okuma motoru <select class="reader-engine"><option value="browser">Bilgisayardaki sesler</option><option value="gemini">Google Gemini (internet)</option></select></label>
+        <div class="gemini-settings" hidden>
+          <small>Seçilen metin Google'a gönderilir. Ücretsiz kullanımda Google içeriği hizmetlerini geliştirmek için kullanabilir. Gizli veya kişisel bilgileri okutmayın. Kota ve ücretler değişebilir; ücretli proje ücret doğurabilir.</small>
+          <label>Gemini API anahtarı <input type="password" class="gemini-key" autocomplete="off" placeholder="Anahtarı buraya yapıştırın"></label>
+          <button type="button" class="gemini-save">Anahtarı kaydet</button>
+          <button type="button" class="gemini-delete">Anahtarı sil</button>
+          <small class="gemini-key-status"></small>
+          <label>Gemini sesi <select class="gemini-voice">
+            <option value="Kore">Kore — Kadın</option><option value="Zephyr">Zephyr — Kadın</option>
+            <option value="Aoede">Aoede — Kadın</option><option value="Leda">Leda — Kadın</option>
+            <option value="Charon">Charon — Erkek</option><option value="Fenrir">Fenrir — Erkek</option>
+            <option value="Puck">Puck — Erkek</option><option value="Orus">Orus — Erkek</option>
+          </select></label>
+          <small>Sesleri deneyerek seçin. Gemini'de perde ayarı uygulanmaz; hız ve ses düzeyi oynatmada uygulanır. Her okumada en fazla 1500 karakter Google'a gönderilir.</small>
+        </div>
+        <div class="browser-settings"><label>Ses <select class="reader-voice" aria-label="Okuma sesi"></select></label>
+        <small>Sesler cihazınıza bağlıdır. Erkek/kadın bilgisi her seste bulunmayabilir; önizleme ile seçin.</small></div>
         <label>Hız: <output class="rate-value"></output><input class="reader-rate" type="range" min="0.6" max="1.6" step="0.05"></label>
         <label>Perde: <output class="pitch-value"></output><input class="reader-pitch" type="range" min="0.5" max="2" step="0.05"></label>
         <label>Ses düzeyi: <output class="volume-value"></output><input class="reader-volume" type="range" min="0" max="1" step="0.05"></label>
@@ -323,6 +342,58 @@
   const readerRead = root.querySelector('.reader-read');
   const readerStop = root.querySelector('.reader-stop');
   const readerPreview = root.querySelector('.reader-preview');
+  const readerEngine = root.querySelector('.reader-engine');
+  const geminiKeyInput = root.querySelector('.gemini-key');
+  const geminiVoice = root.querySelector('.gemini-voice');
+  const geminiKeyStatus = root.querySelector('.gemini-key-status');
+  const geminiStorageKey = 'gemini-api-key-v1';
+  const geminiEngineKey = 'reader-engine-v1';
+  const geminiVoiceKey = 'gemini-voice-v1';
+  const gmAvailable = typeof GM_getValue === 'function' && typeof GM_setValue === 'function' &&
+    typeof GM_deleteValue === 'function' && typeof GM_xmlhttpRequest === 'function';
+  function updateGeminiSettings() {
+    const enabled = readerEngine.value === 'gemini';
+    root.querySelector('.gemini-settings').hidden = !enabled;
+    root.querySelector('.browser-settings').hidden = enabled;
+    readerPitch.disabled = enabled;
+    let hasKey = false;
+    try { hasKey = gmAvailable && Boolean(GM_getValue(geminiStorageKey, '')); } catch (_) {}
+    geminiKeyStatus.textContent = hasKey ? 'Anahtar Tampermonkey içinde kayıtlı.' : 'Anahtar kayıtlı değil.';
+  }
+  try {
+    if (gmAvailable) {
+      readerEngine.value = GM_getValue(geminiEngineKey, 'browser') === 'gemini' ? 'gemini' : 'browser';
+      geminiVoice.value = GM_getValue(geminiVoiceKey, 'Kore');
+      if (!geminiVoice.value) geminiVoice.value = 'Kore';
+    }
+  } catch (_) { readerEngine.value = 'browser'; }
+  updateGeminiSettings();
+  readerEngine.addEventListener('change', event => {
+    if (!event.isTrusted) return;
+    if (!gmAvailable) { readerEngine.value = 'browser'; readerStatus.textContent = 'Tampermonkey izinleri gerekli. Betiği yeniden yükleyin.'; }
+    else { try { GM_setValue(geminiEngineKey, readerEngine.value); } catch (_) { readerStatus.textContent = 'Motor tercihi kaydedilemedi.'; } }
+    updateGeminiSettings();
+  });
+  geminiVoice.addEventListener('change', event => {
+    if (!event.isTrusted) return;
+    try { GM_setValue(geminiVoiceKey, geminiVoice.value); } catch (_) { readerStatus.textContent = 'Ses tercihi kaydedilemedi.'; }
+  });
+  root.querySelector('.gemini-save').addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    const key = geminiKeyInput.value.trim();
+    geminiKeyInput.value = '';
+    if (!gmAvailable || !key || key.length > 256 || /\s/u.test(key)) {
+      readerStatus.textContent = 'Geçerli bir Gemini API anahtarı girin.'; return;
+    }
+    try { GM_setValue(geminiStorageKey, key); updateGeminiSettings(); readerStatus.textContent = 'Anahtar kaydedildi; doğruluğu henüz denenmedi.'; }
+    catch (_) { readerStatus.textContent = 'Anahtar kaydedilemedi.'; }
+  });
+  root.querySelector('.gemini-delete').addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    geminiKeyInput.value = '';
+    try { GM_deleteValue(geminiStorageKey); updateGeminiSettings(); readerStatus.textContent = 'Kayıtlı anahtar silindi.'; }
+    catch (_) { readerStatus.textContent = 'Anahtar silinemedi.'; }
+  });
   const storageKey = 'arena-sesli-okuma-ayar-v1';
   const defaultDictionary = [
     'TBMM=Türkiye Büyük Millet Meclisi',
@@ -487,8 +558,14 @@
   let readerSession = 0;
   let readerActive = false;
   let activeUtterance = null;
+  let geminiRequest = null;
+  let geminiAudio = null;
+  let geminiAudioURL = null;
   function stopReading(message) {
     readerSession++;
+    if (geminiRequest) { try { geminiRequest.abort(); } catch (_) {} geminiRequest = null; }
+    if (geminiAudio) { geminiAudio.pause(); geminiAudio = null; }
+    if (geminiAudioURL) { URL.revokeObjectURL(geminiAudioURL); geminiAudioURL = null; }
     if (readerActive && synth) {
       try { synth.cancel(); } catch (_) { /* No speech service is available. */ }
     }
@@ -498,7 +575,7 @@
   }
 
   function startReading(input) {
-    if (!synth || !Utterance) {
+    if (readerEngine.value !== 'gemini' && (!synth || !Utterance)) {
       readerStatus.textContent = 'Bu tarayıcı sesli okumayı desteklemiyor.';
       return;
     }
@@ -521,6 +598,7 @@
       readerStatus.textContent = 'Kısaltmalar açılınca metin çok uzadı. Daha kısa bir bölüm seçin.';
       return;
     }
+    if (readerEngine.value === 'gemini') { startGeminiReading(text); return; }
     const chunks = splitForSpeech(text);
     if (!chunks.length) { readerStatus.textContent = 'Okunacak metin bulunamadı.'; return; }
     stopReading();
@@ -569,6 +647,67 @@
     speakNext();
   }
 
+  // Gemini 3.8 non-streaming responses contain a complete WAV file.
+  function decodeGeminiWav(base64, mimeType) {
+    if (!/^audio\/(?:wav|x-wav)(?:;|$)/i.test(mimeType || '')) throw new Error('format');
+    const raw = atob(base64);
+    if (raw.length < 44 || raw.length > 15_000_000 || raw.slice(0, 4) !== 'RIFF' || raw.slice(8, 12) !== 'WAVE') throw new Error('audio');
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return new Blob([bytes], { type: 'audio/wav' });
+  }
+
+  function startGeminiReading(text) {
+    if (text.length > 1500) { readerStatus.textContent = 'Gemini için en fazla 1500 karakter seçin; uzun yazıyı bölerek okuyun.'; return; }
+    let key;
+    try { key = gmAvailable ? GM_getValue(geminiStorageKey, '') : ''; } catch (_) { key = ''; }
+    if (!key) { readerStatus.textContent = 'Ses ayarlarında Gemini API anahtarını kaydedin.'; return; }
+    stopReading();
+    readerActive = true;
+    const session = ++readerSession;
+    readerStatus.textContent = 'Gemini sesi hazırlanıyor; metin Google’a gönderildi...';
+    const fail = message => { if (session !== readerSession) return; stopReading(); readerStatus.textContent = message; };
+    try {
+      geminiRequest = GM_xmlhttpRequest({
+        method: 'POST', url: 'https://generativelanguage.googleapis.com/v1beta/interactions',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        data: JSON.stringify({ model: 'gemini-3.8-flash-tts', store: false,
+          input: [{ type: 'user_input', content: [{ type: 'text', text }] }],
+          response_format: { type: 'audio', mime_type: 'audio/wav' },
+          generation_config: { speech_config: [{ voice: geminiVoice.value }] }
+        }), timeout: 90000,
+        onload: response => {
+          if (session !== readerSession) return;
+          geminiRequest = null;
+          if (response.status < 200 || response.status >= 300) {
+            const reason = response.status === 429 ? 'Kota veya istek sınırı doldu. Daha sonra tekrar deneyin.' :
+              response.status === 400 || response.status === 401 || response.status === 403 ? 'Anahtarı, model erişimini ve proje ayarlarını kontrol edin.' : 'Google servisi yanıt vermedi.';
+            fail(`Gemini hatası (${response.status}): ${reason}`); return;
+          }
+          try {
+            const result = JSON.parse(response.responseText);
+            if (result.status !== 'completed' || !Array.isArray(result.steps)) throw new Error('incomplete');
+            const parts = result.steps.filter(step => step.type === 'model_output')
+              .flatMap(step => Array.isArray(step.content) ? step.content : []).filter(part => part.type === 'audio');
+            if (parts.length !== 1 || !parts[0].data) throw new Error('incomplete');
+            const blob = decodeGeminiWav(parts[0].data, parts[0].mime_type);
+            geminiAudioURL = URL.createObjectURL(blob);
+            geminiAudio = new Audio(geminiAudioURL);
+            geminiAudio.playbackRate = clampNumber(readerRate.value, 1, 0.6, 1.6);
+            geminiAudio.volume = clampNumber(readerVolume.value, 1, 0, 1);
+            geminiAudio.onended = () => { if (session === readerSession) stopReading('Okuma tamamlandı.'); };
+            geminiAudio.onerror = () => fail('Gemini sesi oynatılamadı.');
+            readerStatus.textContent = 'Gemini sesi okunuyor.';
+            const playing = geminiAudio.play();
+            if (playing && typeof playing.catch === 'function') playing.catch(() => fail('Ses başlatılamadı. Tarayıcının ses izinlerini kontrol edin.'));
+          } catch (_) { fail('Gemini geçerli veya tam bir ses döndürmedi. Daha kısa bir metin deneyin.'); }
+        },
+        onerror: () => fail('Google’a bağlanılamadı. İnternet bağlantısını kontrol edin.'),
+        ontimeout: () => fail('Gemini yanıtı zaman aşımına uğradı.'),
+      });
+    } catch (_) { fail('Gemini isteği başlatılamadı. Tampermonkey izinlerini kontrol edin.'); }
+  }
+
   function selectedText() {
     const active = document.activeElement;
     if ((active instanceof HTMLTextAreaElement ||
@@ -580,13 +719,14 @@
   }
   let selectedAtPointerDown = '';
   readerRead.addEventListener('pointerdown', () => { selectedAtPointerDown = selectedText(); });
-  readerRead.addEventListener('click', () => {
+  readerRead.addEventListener('click', event => {
+    if (readerEngine.value === 'gemini' && !event.isTrusted) return;
     const text = selectedAtPointerDown || selectedText();
     selectedAtPointerDown = '';
     startReading(text);
   });
   readerStop.addEventListener('click', () => stopReading('Okuma durduruldu.'));
-  readerPreview.addEventListener('click', () => startReading('Merhaba. Seçtiğiniz sesle metinleriniz böyle okunacak.'));
+  readerPreview.addEventListener('click', event => { if (readerEngine.value === 'gemini' && !event.isTrusted) return; startReading('Merhaba. Seçtiğiniz sesle metinleriniz böyle okunacak.'); });
 
   button.addEventListener('click', () => {
     if (listening) {
