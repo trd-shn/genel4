@@ -11,6 +11,10 @@ Son güncelleme: 15 Aralık 2026. Bu not, başka bir sohbette çalışmaya kald�
 - Kullanıcı Arena'da kutucuklarla sohbet seçip toplu arşivleme ve silme istiyor. `arena-sohbet-secimi.user.js` 0.1 sürümünün arşivde seçim yaptığını kullanıcı doğruladı. 0.2 sürümü görünür tanınabilen satırlarda kutucuklar ve en fazla 10 seçili sohbete toplu arşivleme/silme ekler; silme yalnızca arşivdekilere yöneliktir, iki onay ister ve belirsiz durumda durur. Otomatik bölüm sahte DOM testlerinde sınandı; kullanıcı 0.2 için 'çalıştı' dedi, ancak hangi işlemleri canlı denediği belirtilmedi. Arena arayüzü değişirse çalışmayabilir. İşlemler Arena arayüzündeki kontrolleri kullanır, bilinmeyen durumda otomatik tekrar yapmaz. Silme geri alınamaz; sohbet metinlerini veya kimlik bilgilerini Git'e kaydetme.
 - Hata veya belirsizlikte kesin konuşma; sorunsuzluk, ücretsiz entegrasyon veya yasal uyumluluk garantisi verme. Daha önce fazla kesin öneriler verildi ve düzeltildi.
 
+## Gamepower Warlord kulaklık
+
+- Kullanıcı Warlord RGB ışıklarını tamamen kapatmak istiyor. Kumandadaki renk tuşunu basılı tutmayı ve tüm renk modlarını denedi; kapanmadı. Kullanıcı resmi uygulamada ışık ayarı olmadığını söyledi. Üreticinin kapatma protokolü doğrulanmadı; rastgele USB komutu veya sürücü değişimi uygulama. Windows'ta USB VID 0600 PID AA16, ses arayüzü MI_00 ve tüketici kontrolü HID arayüzü MI_03 görüldü. `Gamepower-Tus-Kontrol.ps1` yalnızca bu HID arayüzündeki Windows Raw Input olaylarını sayan tanılama aracıdır; kendi bilgisayarında ses ve renk tuşlarıyla denenmesi bekleniyor. Program cihazı ayarlamaz veya komut yollamaz; tuş olayı görülmemesi USB üzerinden ışık kontrolünün imkânsız olduğunu kanıtlamaz. Windows üzerinde gerçek donanımla sınanmadı.
+
 ## İhtiyaç ve iş modeli
 
 - Bir işletmede iki faaliyet alanı var: **Herteldenshop (e-ticaret)** ve **Taş Gayrimenkul**. Kullanıcının son açıklamasına göre bunlar **iki ayrı tüzel şirket değil, tek şirketin faaliyetleri**.
