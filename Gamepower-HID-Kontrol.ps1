@@ -31,6 +31,10 @@ public class GamepowerHidCaps : Form {
     static extern uint GetRawInputDeviceInfo(IntPtr device, uint command, IntPtr data, ref uint size);
     [DllImport("hid.dll")]
     static extern int HidP_GetCaps(IntPtr preparsedData, out HIDP_CAPS caps);
+    [DllImport("hid.dll")]
+    static extern int HidP_GetButtonCaps(int reportType, IntPtr buttonCaps, ref ushort count, IntPtr preparsedData);
+    [DllImport("hid.dll")]
+    static extern int HidP_GetValueCaps(int reportType, IntPtr valueCaps, ref ushort count, IntPtr preparsedData);
 
     TextBox output = new TextBox();
     public GamepowerHidCaps() {
@@ -56,6 +60,30 @@ public class GamepowerHidCaps : Form {
         try {
             if (GetRawInputDeviceInfo(device, RIDI_DEVICENAME, buffer, ref count) == 0xFFFFFFFF) return "";
             return Marshal.PtrToStringUni(buffer) ?? "";
+        } finally { Marshal.FreeHGlobal(buffer); }
+    }
+    // Parse the public Windows HID capability structures, not report contents.
+    // HIDP_BUTTON_CAPS and HIDP_VALUE_CAPS are both 72 bytes; Usage is at offset 56.
+    static void AppendOutputCaps(StringBuilder result, IntPtr data, ushort number, bool buttons) {
+        string title = buttons ? "Çıkış düğme" : "Çıkış değer";
+        if (number == 0) { result.AppendLine(title + " tanımı: yok"); return; }
+        if (number > 128) { result.AppendLine(title + " tanımı: çok fazla; okunmadı"); return; }
+        const int capSize = 72;
+        IntPtr buffer = Marshal.AllocHGlobal(number * capSize);
+        try {
+            ushort count = number;
+            int status = buttons ? HidP_GetButtonCaps(1, buffer, ref count, data) : HidP_GetValueCaps(1, buffer, ref count, data);
+            if ((uint)status != HIDP_STATUS_SUCCESS || count > number) { result.AppendLine(title + " tanımı okunamadı."); return; }
+            for (int i = 0; i < count; i++) {
+                IntPtr cap = IntPtr.Add(buffer, i * capSize);
+                ushort page = unchecked((ushort)Marshal.ReadInt16(cap, 0));
+                byte reportId = Marshal.ReadByte(cap, 2);
+                bool isRange = Marshal.ReadByte(cap, 12) != 0;
+                ushort first = unchecked((ushort)Marshal.ReadInt16(cap, 56));
+                ushort last = isRange ? unchecked((ushort)Marshal.ReadInt16(cap, 58)) : first;
+                result.AppendLine(title + ": sayfa 0x" + page.ToString("X4") + ", kullanım 0x" + first.ToString("X4") +
+                    (isRange ? "-0x" + last.ToString("X4") : "") + ", rapor " + reportId);
+            }
         } finally { Marshal.FreeHGlobal(buffer); }
     }
     static string Scan() {
@@ -89,7 +117,10 @@ public class GamepowerHidCaps : Form {
                     result.AppendLine("Kullanım sayfası: 0x" + caps.UsagePage.ToString("X4") + ", kullanım: 0x" + caps.Usage.ToString("X4"));
                     result.AppendLine("Giriş raporu: " + caps.InputReportByteLength + " bayt");
                     result.AppendLine("Çıkış raporu: " + caps.OutputReportByteLength + " bayt");
-                    result.AppendLine("Özellik raporu: " + caps.FeatureReportByteLength + " bayt\r\n");
+                    result.AppendLine("Özellik raporu: " + caps.FeatureReportByteLength + " bayt");
+                    AppendOutputCaps(result, data, caps.NumberOutputButtonCaps, true);
+                    AppendOutputCaps(result, data, caps.NumberOutputValueCaps, false);
+                    result.AppendLine();
                 } finally { Marshal.FreeHGlobal(data); }
             }
             if (found == 0) return "Hedef HID bulunamadı. Kulaklık bağlıysa Tara'ya tekrar basın.";
